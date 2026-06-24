@@ -163,6 +163,7 @@
   }
   .search input{border:none;background:none;font-family:var(--font-b);font-size:16px;color:var(--text);width:100%;}
   .search input:focus{outline:none;}
+  .list-section{font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:22px 6px 2px;}
   .person-row{
     display:flex;align-items:center;gap:14px;background:var(--surface);
     padding:14px 16px;border-radius:var(--radius-sm);box-shadow:var(--shadow-sm);
@@ -481,14 +482,10 @@ function renderToday(){
   return header(dateStr, "Today", "") + `<div class="wrap">${body}</div>`;
 }
 
-function renderPeople(){
-  const q=state.search.trim().toLowerCase();
-  let list=[...people].sort((a,b)=>a.name.localeCompare(b.name));
-  if(q) list=list.filter(p=>p.name.toLowerCase().includes(q));
-  const rows=list.map(p=>{
-    const ev=upcomingEvent(p);
-    const meta=(ev&&ev.days<=14)?`🎂 ${eventText(ev)}`:daysSinceText(p.last_contacted_at);
-    return `<div class="person-row" onclick="openPerson('${p.id}')">
+function personRowHTML(p){
+  const ev=upcomingEvent(p);
+  const meta=(ev&&ev.days<=14)?`🎂 ${eventText(ev)}`:daysSinceText(p.last_contacted_at);
+  return `<div class="person-row" onclick="openPerson('${p.id}')">
       <div class="av-sm" style="background:${colorFor(p.id)}">${initials(p.name)}</div>
       <div>
         <div class="pr-name">${esc(p.name)} ${p.pinned?'<span class="pin-dot">★</span>':''}</div>
@@ -496,14 +493,44 @@ function renderPeople(){
       </div>
       <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>`;
-  }).join("");
-  const empty=!list.length?`<div class="empty"><div class="empty-emoji">🔍</div><div class="empty-h">${q?"No matches":"No people yet"}</div><div class="empty-p">${q?"Try a different name.":"Tap + to add the people who matter."}</div></div>`:"";
+}
+function listSection(label, list){
+  if(!list.length) return "";
+  return (label?`<div class="list-section">${label}</div>`:"") + list.map(personRowHTML).join("");
+}
+function peopleEmpty(h,sub){
+  return `<div class="empty"><div class="empty-emoji">🔍</div><div class="empty-h">${h}</div><div class="empty-p">${sub}</div></div>`;
+}
+function peopleListMarkup(query){
+  const q=(query||"").trim().toLowerCase();
+  const byName=(a,b)=>a.name.localeCompare(b.name);
+  if(q){
+    const list=people.filter(p=>p.name.toLowerCase().includes(q)).sort(byName);
+    return list.length ? list.map(personRowHTML).join("") : peopleEmpty("No matches","Try a different name.");
+  }
+  if(!people.length) return peopleEmpty("No people yet","Tap + to add the people who matter.");
+  // Sectioned: time-sensitive first, then your inner circle, then the rest.
+  const comingUp=[], pinned=[], others=[];
+  people.forEach(p=>{
+    const ev=upcomingEvent(p);
+    if(ev && ev.days<=14) comingUp.push(p);
+    else if(p.pinned) pinned.push(p);
+    else others.push(p);
+  });
+  comingUp.sort((a,b)=>upcomingEvent(a).days-upcomingEvent(b).days);
+  pinned.sort(byName); others.sort(byName);
+  const hasTopSections = comingUp.length||pinned.length;
+  return listSection("🎂 Coming up", comingUp)
+       + listSection("⭐ Pinned", pinned)
+       + listSection(hasTopSections?"Everyone else":"", others);
+}
+function renderPeople(){
   return header(people.length+" people", "People") + `<div class="wrap">
     <div class="search">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
       <input id="searchInput" placeholder="Search people" value="${esc(state.search)}" />
     </div>
-    ${rows}${empty}
+    ${peopleListMarkup(state.search)}
   </div>`;
 }
 
@@ -569,23 +596,13 @@ function bind(){
   if(s){ s.oninput=e=>{ state.search=e.target.value; const sc=screen().scrollTop; renderPeopleInPlace(); }; }
 }
 function renderPeopleInPlace(){
-  // re-render list rows without rebuilding the search input (keep focus)
-  const q=state.search.trim().toLowerCase();
-  let list=[...people].sort((a,b)=>a.name.localeCompare(b.name));
-  if(q) list=list.filter(p=>p.name.toLowerCase().includes(q));
+  // re-render the list below the search input without rebuilding it (keep focus)
   const cont=screen().querySelector(".wrap");
   if(!cont) return;
-  const rows=list.map(p=>{
-    const ev=upcomingEvent(p);
-    const meta=(ev&&ev.days<=14)?`🎂 ${eventText(ev)}`:daysSinceText(p.last_contacted_at);
-    return `<div class="person-row" onclick="openPerson('${p.id}')"><div class="av-sm" style="background:${colorFor(p.id)}">${initials(p.name)}</div><div><div class="pr-name">${esc(p.name)} ${p.pinned?'<span class="pin-dot">★</span>':''}</div><div class="pr-meta">${meta}</div></div><svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>`;
-  }).join("");
-  const empty=!list.length?`<div class="empty"><div class="empty-emoji">🔍</div><div class="empty-h">No matches</div><div class="empty-p">Try a different name.</div></div>`:"";
-  // replace everything after the search box
   const search=cont.querySelector(".search");
   cont.innerHTML="";
   cont.appendChild(search);
-  cont.insertAdjacentHTML("beforeend", rows+empty);
+  cont.insertAdjacentHTML("beforeend", peopleListMarkup(state.search));
 }
 
 /* ---------- TODAY actions ---------- */
